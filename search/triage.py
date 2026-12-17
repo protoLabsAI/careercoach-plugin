@@ -166,9 +166,45 @@ def _band(score) -> str:
     return "90-100" if s >= 90 else "80-89" if s >= 80 else "65-79" if s >= 65 else "under 65"
 
 
-def report(log: list[dict]) -> dict:
+TITLES_PER_SOURCE = 10  # dismissed titles listed per source, most frequent first
+
+
+def _role_set(target_roles: str | None) -> set[str]:
+    """The current target roles as comparable keys: comma-split, trimmed, case-folded, inner
+    spaces collapsed. Empty when none are given."""
+    return {" ".join(r.split()).casefold() for r in str(target_roles or "").split(",") if r.strip()}
+
+
+def _dismissed_titles(dismissed: list[dict], order: list[str]) -> dict[str, list[dict]]:
+    """Per source (the same keys as ``by_source``, in its order), the job titles dismissed from it
+    with how often, most frequent first, at most ``TITLES_PER_SOURCE``. Titles that differ only in
+    case or spacing count as one, shown as first seen."""
+    counts: dict[str, dict[str, list]] = {}
+    for e in dismissed:
+        title = " ".join(str(e.get("title") or "").split())
+        if not title:
+            continue
+        for src in e.get("sources") or [e.get("source") or "unknown"]:
+            if not src:
+                continue
+            row = counts.setdefault(src, {}).setdefault(title.casefold(), [title, 0])
+            row[1] += 1
+    out: dict[str, list[dict]] = {}
+    for src in [s for s in order if s in counts] + sorted(s for s in counts if s not in order):
+        ranked = sorted(counts[src].values(), key=lambda tc: (-tc[1], tc[0].casefold()))
+        out[src] = [{"title": t, "count": n} for t, n in ranked[:TITLES_PER_SOURCE]]
+    return out
+
+
+def report(log: list[dict], target_roles: str | None = None) -> dict:
     """Add a triage log up: totals, the reasons given, and keep rates by source, by matched target
-    role and by score band; plus, per reason, which sources and companies it fell on."""
+    role and by score band; plus, per reason, which sources and companies it fell on, and per source
+    the job titles dismissed from it.
+
+    ``target_roles`` is the operator's CURRENT target roles (the comma list the search uses). When
+    given, a ``by_role`` label that is no longer one of them is marked ``"stale": True``: the log
+    remembers roles the operator has already removed, and those must not be suggested for removal
+    again. Without it, nothing is marked."""
     dismissed = [e for e in log if e.get("action") == "dismiss"]
     kept = [e for e in log if e.get("action") == "keep"]
     reasons: dict[str, dict] = {}
@@ -186,6 +222,13 @@ def report(log: list[dict]) -> dict:
         if e.get("note") and len(row["notes"]) < 5:
             row["notes"].append(e["note"])
     total = len(dismissed) + len(kept)
+    by_source = _tally(log, lambda e: e.get("sources") or [e.get("source") or "unknown"])
+    by_role = _tally(log, lambda e: [_role_of(e)])
+    current = _role_set(target_roles)
+    if current:
+        for name, row in by_role.items():
+            if " ".join(name.split()).casefold() not in current:
+                row["stale"] = True
     return {
         "decisions": total,
         "kept": len(kept),
@@ -193,11 +236,12 @@ def report(log: list[dict]) -> dict:
         "keep_rate": round(len(kept) / total, 2) if total else 0.0,
         "with_reason": sum(1 for e in dismissed if e.get("reason")),
         "reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1]["count"])),
-        "by_source": _tally(log, lambda e: e.get("sources") or [e.get("source") or "unknown"]),
-        "by_role": _tally(log, lambda e: [_role_of(e)]),
+        "by_source": by_source,
+        "by_role": by_role,
         "by_score": _tally(log, lambda e: [_band(e.get("score"))]),
         "first": str(log[0].get("at") or "")[:10] if log else "",
         "last": str(log[-1].get("at") or "")[:10] if log else "",
+        "dismissed_titles": _dismissed_titles(dismissed, list(by_source)),
     }
 
 
@@ -233,6 +277,8 @@ def suggestions(rep: dict) -> list[str]:
                 f"Job source would lose those {row['kept']}."
             )
     for name, row in rep["by_role"].items():
+        if row.get("stale"):  # already removed from the target roles: nothing to remove
+            continue
         if _low(row, overall):
             out.append(
                 f'Target role "{name}": you kept {row["kept"]} of {row["total"]} (you keep {pct} overall). '
@@ -284,16 +330,25 @@ def format_report(rep: dict, days: int = 0) -> str:
             lines.append(f"- {REASONS.get(code, code)}: {row['count']} ({srcs})")
             lines += [f'  "{n}"' for n in row["notes"][:2]]
 
-    def _table(title: str, rows: dict) -> None:
+    def _table(title: str, rows: dict, under=None) -> None:
         rows = {k: v for k, v in rows.items() if k}
         if rows:
             lines.append(f"\n{title} (kept of total):")
-            lines.extend(
-                f"- {name}: {r['kept']} of {r['total']} ({round(r['keep_rate'] * 100)}%)"
-                for name, r in list(rows.items())[:12]
-            )
+            for name, r in list(rows.items())[:12]:
+                stale = " (no longer a target role)" if r.get("stale") else ""
+                lines.append(f"- {name}: {r['kept']} of {r['total']} ({round(r['keep_rate'] * 100)}%){stale}")
+                if under:
+                    lines.extend(under(name))
 
-    _table("By source", rep["by_source"])
+    titles = rep.get("dismissed_titles") or {}
+
+    def _dismissed_under(source: str) -> list[str]:
+        rows = titles.get(source) or []
+        if not rows:
+            return []
+        return ["  dismissed: " + ", ".join(f"{r['title']} {r['count']}" for r in rows)]
+
+    _table("By source", rep["by_source"], _dismissed_under)
     _table("By target role", rep["by_role"])
     _table("By fit score", rep["by_score"])
     tips = suggestions(rep)

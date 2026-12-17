@@ -320,8 +320,9 @@ def _register_tracker_tools(registry, extended: bool) -> None:
         if act == "triage_report":
             from .search import triage
 
-            month = triage.report(triage.entries(days=30))
-            everything = triage.report(triage.entries())
+            roles = _live_target_roles(registry)
+            month = triage.report(triage.entries(days=30), roles)
+            everything = triage.report(triage.entries(), roles)
             out = triage.format_report(month, days=30)
             if everything["decisions"] > month["decisions"]:
                 rate = round(everything["keep_rate"] * 100)
@@ -864,6 +865,20 @@ def _live_cfg(registry) -> dict:
             pass
     cfg = getattr(registry, "config", None)
     return cfg if isinstance(cfg, dict) else {}
+
+
+def _live_target_roles(registry) -> str:
+    """The operator's current target roles, resolved the way the search resolves them
+    (``hunt.filters``: the setting, else the confirmed profile's). An unreadable profile falls back
+    to the setting alone; "" when there are none (then nothing is marked stale)."""
+    from .record.profile import StoreUnreadable
+    from .search.hunt import filters
+
+    cfg = _live_cfg(registry)
+    try:
+        return filters(cfg)["roles"] or ""
+    except StoreUnreadable:
+        return cfg.get("target_roles", "") or ""
 
 
 def _fmt_setting_value(value) -> str:
@@ -3382,11 +3397,12 @@ def _register_views(registry, cfg) -> None:
 
     @data.get("/triage")
     async def _triage(days: int = 30):
-        """The triage log added up (``triage.report``), with the reason codes and their labels."""
+        """The triage log added up (``triage.report``, with stale target roles marked against the live
+        target roles and the dismissed titles per source), with the reason codes and their labels."""
         from .search import triage
 
         log = triage.entries(days=max(0, days))
-        rep = triage.report(log)
+        rep = triage.report(log, _live_target_roles(registry))
         return JSONResponse(
             {"days": days, "reasons": triage.REASONS, "report": rep, "suggestions": triage.suggestions(rep)}
         )
