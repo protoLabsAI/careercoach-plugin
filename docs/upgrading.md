@@ -3,6 +3,17 @@
 Version notes that change behavior. Release notes for every version are on the
 [releases page](https://github.com/protoLabsAI/careercoach-plugin/releases).
 
+## 0.18.0
+
+- **Limit a noisy job source instead of turning market search off.** A new setting, Per-source limits
+  (`source_controls`), lets you set rules for each source the background watch searches: `off` skips it,
+  `cap=N` adds at most N of its postings per pass, and `min=N` sets its own minimum fit score. For
+  example: `himalayas:cap=40:min=80, remoteok:off`. The value is checked when you set it. Leaving it
+  blank changes nothing. See [Per-source limits](configuration.md#per-source-limits).
+- **The triage report flags stale roles and lists dismissed titles.** Results grouped by target role
+  now mark any role that is no longer one of your target roles. For each source, the report also lists
+  the job titles you dismissed, so you can see what to cap or turn off.
+
 ## 0.17.14
 
 - **Apply kits for several roles build in parallel the first time.** When asked to prep many roles at
