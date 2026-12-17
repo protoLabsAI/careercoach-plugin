@@ -105,9 +105,7 @@ def parse_source_controls(text: str) -> dict[str, dict]:
             field, sep, value = low.partition("=")
             field, value = field.strip(), value.strip()
             if not sep or field not in ("cap", "min"):
-                raise ValueError(
-                    f"unknown option {option!r} for {name} in source_controls — use off, cap=N or min=N"
-                )
+                raise ValueError(f"unknown option {option!r} for {name} in source_controls — use off, cap=N or min=N")
             if not value.isdigit():
                 raise ValueError(f"{name}:{field}= needs a whole number, not {value!r}")
             number = int(value)
