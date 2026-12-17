@@ -317,3 +317,114 @@ def test_resting_means_back_tomorrow_and_the_monthly_reserve_is_not_reported(mod
     assert health["jsearch"]["note"] == "" and "kind" not in health["jsearch"]
     mods.watchlist.record_watch_run(health)
     assert mods.watchlist.unanswered_sources() == []
+
+
+# ── per-source limits (source_controls, issue #156) ───────────────────────────
+def test_a_source_switched_off_is_not_swept_and_the_others_are(mods, monkeypatch):
+    asked = _net(monkeypatch)
+    controls = mods.sweep.parse_source_controls("himalayas:off")
+    health: dict = {}
+    jobs, answered = asyncio.run(
+        mods.sweep.market_sweep({}, ROLES, ["himalayas", "jobicy"], "KEY", 30, health, controls=controls)
+    )
+    assert "himalayas.app" not in asked and asked["jobicy.com"]
+    assert answered and {j["source"] for j in jobs} == {"jobicy"}
+    assert "himalayas" not in health  # not swept, so nothing to report about it
+
+
+@pytest.mark.parametrize("key", ["", "KEY"])
+def test_a_source_switched_off_is_never_the_keyless_stand_in(mods, monkeypatch, key):
+    """A keyed-only setup that has no key, or whose key is refused, gets Himalayas in its place —
+    unless the operator switched Himalayas off."""
+    asked = _net(monkeypatch, lambda r: httpx.Response(403, json={"message": "You are not subscribed to this API."}))
+    controls = mods.sweep.parse_source_controls("himalayas:off")
+    jobs, answered = asyncio.run(mods.sweep.market_sweep({}, ROLES, ["jsearch"], key, 30, controls=controls))
+    assert "himalayas.app" not in asked and jobs == [] and not answered
+    asked = _net(monkeypatch, lambda r: httpx.Response(403, json={"message": "You are not subscribed to this API."}))
+    _run(mods, ["jsearch"], key=key)
+    assert asked["himalayas.app"]  # without the setting, the stand-in still runs
+
+
+def test_empty_controls_sweep_every_source_as_before(mods, monkeypatch):
+    asked = _net(monkeypatch)
+    jobs, _ = asyncio.run(mods.sweep.market_sweep({}, ROLES, ["himalayas", "jobicy"], "KEY", 30, controls={}))
+    assert asked["himalayas.app"] and asked["jobicy.com"]
+    assert {j["source"] for j in jobs} == {"himalayas", "jobicy"}
+
+
+@pytest.fixture
+def watch(plugin, mods, monkeypatch):
+    """A watch pass over a canned market: ``market`` is what the sweep returns, each posting's
+    quick fit score is its ``fake_score``, and no company lookup runs. Records the controls the
+    sweep was handed."""
+    from _plugin_testkit import FakeRegistry
+
+    fitscore = importlib.import_module(f"{plugin.__name__}.search.fitscore")
+    resolve = importlib.import_module(f"{plugin.__name__}.search.resolve")
+    market: list[dict] = []
+    seen: dict = {}
+
+    async def fake_sweep(cfg, roles, sources, api_key, max_age_days, health=None, controls=None):
+        seen["sources"], seen["controls"] = sources, controls
+        return [dict(j) for j in market if mods.sweep.enabled(j["source"], controls)], True
+
+    def fake_rate(jobs, roles, min_salary=0, profile=None):
+        for j in jobs:
+            j["score"], j["reason"] = j["fake_score"], "fixture"
+        return jobs
+
+    async def no_lookup(batch, **kw):
+        return 0
+
+    monkeypatch.setattr(mods.sweep, "market_sweep", fake_sweep)
+    monkeypatch.setattr(fitscore, "rate_all", fake_rate)
+    monkeypatch.setattr(resolve, "resolve", no_lookup)
+    cfg = {"target_roles": "Design Engineer", "locations": "remote", "jobs_provider": "himalayas,jobicy"}
+
+    def run(controls="", min_score=65):
+        reg = FakeRegistry({**cfg, "source_controls": controls})
+        reg.emit = lambda topic, payload: None
+        return asyncio.run(plugin._watch_tick(reg, {**cfg, "source_controls": controls}, min_score))
+
+    def posting(source, n, score=90):
+        return {"source": source, "title": "Design Engineer", "company": f"{source} Co {n}", "location": "Remote",
+                "url": f"https://{source}.example/{n}", "snippet": f"{source} {n}", "fake_score": score}  # fmt: skip
+
+    return run, market, posting, seen
+
+
+def test_a_capped_source_adds_at_most_n_a_pass_and_the_others_are_not_capped(watch):
+    run, market, posting, _ = watch
+    market += [posting("himalayas", n) for n in range(6)] + [posting("jobicy", n) for n in range(4)]
+    got = run("himalayas:cap=2")
+    by_source = [m["source"] for m in got]
+    assert by_source.count("himalayas") == 2 and by_source.count("jobicy") == 4
+    again = run("himalayas:cap=2")  # the rest weren't lost: the next pass takes the next two
+    assert [m["source"] for m in again].count("himalayas") == 2 and not {m["url"] for m in got} & {
+        m["url"] for m in again
+    }
+
+
+def test_a_sources_own_minimum_replaces_the_threshold_for_that_source_only(watch):
+    run, market, posting, _ = watch
+    market += [posting("himalayas", 1, score=70), posting("jobicy", 1, score=70), posting("himalayas", 2, score=85)]
+    got = {m["url"] for m in run("himalayas:min=80", min_score=65)}
+    assert got == {"https://jobicy.example/1", "https://himalayas.example/2"}
+
+
+def test_a_source_switched_off_adds_nothing_to_the_inbox(watch):
+    run, market, posting, seen = watch
+    market += [posting("himalayas", 1), posting("jobicy", 1)]
+    got = run("himalayas:off")
+    assert {m["source"] for m in got} == {"jobicy"}
+    assert seen["controls"] == {"himalayas": {"enabled": False, "cap": None, "min_score": None}}
+
+
+@pytest.mark.parametrize("controls", ["", "himalayas:cap=0", "nosuch:off"])
+def test_blank_or_unreadable_controls_run_the_watch_as_before(watch, caplog, controls):
+    run, market, posting, seen = watch
+    market += [posting("himalayas", n, score=70) for n in range(3)] + [posting("jobicy", 1, score=70)]
+    with caplog.at_level("WARNING"):
+        got = run(controls)
+    assert len(got) == 4 and seen["controls"] == {} and seen["sources"] == ["himalayas", "jobicy"]
+    assert ("source_controls ignored" in caplog.text) == bool(controls)
