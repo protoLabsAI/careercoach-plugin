@@ -222,3 +222,122 @@ def test_the_coach_can_log_a_reason_and_read_the_report(plugin, track):
     report = track.invoke({"action": "triage_report"})
     assert "2 decisions, 1 kept, 1 dismissed" in report and "Wrong tech stack: 1" in report
     assert "triage_report" in track.invoke({"action": "nonsense"})
+
+
+# ── stale target roles and dismissed titles per source (#156) ─────────────────
+def _stale_log(tr):
+    """A role the operator already removed ("Automation Engineer", 0 of 10) next to one still
+    targeted ("AI Engineer", 0 of 10), against a healthy one that sets the overall keep rate."""
+    rows = []
+
+    def add(n, action, role, source="himalayas", title=None):
+        for i in range(n):
+            c = card(
+                f"{role}-{action}-{source}-{title}-{i}", source=source, title=title or role, reason=f'title ~ "{role}"'
+            )
+            rows.append(tr._entry(action, c, "", "", "", "2026-11-18T10:00:00+00:00"))
+
+    add(10, "keep", "Frontend Engineer")
+    add(10, "dismiss", "Automation Engineer", source="jsearch", title="QA Automation Engineer")
+    add(10, "dismiss", "AI Engineer", source="himalayas", title="Senior Java Engineer")
+    return rows
+
+
+def test_a_role_no_longer_targeted_is_marked_stale_and_not_suggested_for_removal(mods):
+    tr = mods.triage
+    rep = tr.report(_stale_log(tr), " frontend engineer , AI Engineer")
+    assert rep["by_role"]["Automation Engineer"]["stale"] is True
+    assert "stale" not in rep["by_role"]["AI Engineer"] and "stale" not in rep["by_role"]["Frontend Engineer"]
+    text = "\n".join(tr.suggestions(rep))
+    assert 'Target role "Automation Engineer"' not in text
+    # still targeted and low: today's advice stands
+    assert 'Target role "AI Engineer": you kept 0 of 10' in text and "removing it from your target roles" in text
+    out = tr.format_report(rep, days=30)
+    assert "- Automation Engineer: 0 of 10 (0%) (no longer a target role)" in out
+    assert "- AI Engineer: 0 of 10 (0%)\n" in out and "- Frontend Engineer: 10 of 10 (100%)\n" in out
+
+
+def test_without_target_roles_nothing_is_marked_stale(mods):
+    tr = mods.triage
+    for roles in (None, "", "  "):
+        rep = tr.report(_stale_log(tr), roles)
+        assert not any(r.get("stale") for r in rep["by_role"].values())
+        assert 'Target role "Automation Engineer": you kept 0 of 10' in "\n".join(tr.suggestions(rep))
+        assert "no longer a target role" not in tr.format_report(rep)
+    assert tr.report(_stale_log(tr)) == tr.report(_stale_log(tr), "")
+
+
+def test_the_report_lists_dismissed_titles_per_source_most_frequent_first_and_capped(mods):
+    tr = mods.triage
+    rows = []
+
+    def add(n, action, source, title, sources=None):
+        for i in range(n):
+            c = card(f"{source}-{action}-{title}-{i}", source=source, title=title)
+            if sources:
+                c["sources"] = sources
+            rows.append(tr._entry(action, c, "", "", "", "2026-11-18T10:00:00+00:00"))
+
+    add(5, "dismiss", "jsearch", "Senior Java Engineer")
+    add(2, "dismiss", "jsearch", "senior  java engineer")  # same title, other case and spacing
+    add(3, "dismiss", "jsearch", "Data Analyst")
+    add(4, "keep", "jsearch", "Frontend Engineer")  # kept titles are not listed
+    for i in range(tr.TITLES_PER_SOURCE + 3):
+        add(1, "dismiss", "himalayas", f"Role {i:02d}")
+    add(1, "dismiss", "jobicy", "Sales Engineer", sources=["jobicy", "remoteok"])
+    rep = tr.report(rows)
+    titles = rep["dismissed_titles"]
+    assert titles["jsearch"] == [{"title": "Senior Java Engineer", "count": 7}, {"title": "Data Analyst", "count": 3}]
+    assert len(titles["himalayas"]) == tr.TITLES_PER_SOURCE
+    assert titles["jobicy"] == titles["remoteok"] == [{"title": "Sales Engineer", "count": 1}]
+    assert list(titles) == [s for s in rep["by_source"] if s in titles]  # the by_source order
+    out = tr.format_report(rep)
+    assert "- jsearch: 4 of 14 (29%)\n  dismissed: Senior Java Engineer 7, Data Analyst 3" in out
+    assert "Role 12" not in out  # past the cap
+    assert tr.report([])["dismissed_titles"] == {}
+
+
+def test_the_tool_and_the_route_use_the_live_target_roles_and_list_dismissed_titles(plugin, iso, monkeypatch):
+    monkeypatch.setenv("CAREERCOACH_DIR", str(iso / "cc"))
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    tr = importlib.import_module(plugin.__name__ + ".search.triage")
+    wl = importlib.import_module(plugin.__name__ + ".search.watchlist")
+    reg = FakeRegistry({"target_roles": "Frontend Engineer, AI Engineer"}, plugin_id="careercoach")
+    plugin.register(reg)
+    track = next(t for t in reg.tools if t.name == "careercoach_track")
+    prefix, router = next((p, r) for p, r in reg.routers if p == "/api/plugins/careercoach")
+    app = FastAPI()
+    app.include_router(router, prefix=prefix)
+    tc = TestClient(app)
+    with wl._store._locked("triage"):
+        wl._save(tr.LOG, [{**e, "at": tr._now()} for e in _stale_log(tr)])
+
+    report = track.invoke({"action": "triage_report"})
+    assert "Automation Engineer: 0 of 10 (0%) (no longer a target role)" in report
+    assert 'Target role "Automation Engineer"' not in report and 'Target role "AI Engineer"' in report
+    assert "dismissed: QA Automation Engineer 10" in report
+    body = tc.get("/api/plugins/careercoach/triage?days=30").json()
+    assert body["report"]["by_role"]["Automation Engineer"]["stale"] is True
+    assert body["report"]["dismissed_titles"]["jsearch"] == [{"title": "QA Automation Engineer", "count": 10}]
+    assert not any('Target role "Automation Engineer"' in s for s in body["suggestions"])
+
+    # the setting changes live (a settings write): the next report reads the new roles
+    reg.config["target_roles"] = "Automation Engineer"
+    body = tc.get("/api/plugins/careercoach/triage?days=30").json()
+    assert "stale" not in body["report"]["by_role"]["Automation Engineer"]
+    assert body["report"]["by_role"]["AI Engineer"]["stale"] is True
+
+
+def test_blank_target_roles_fall_back_to_the_confirmed_profile(plugin, iso, monkeypatch):
+    """The same resolution the search uses (hunt.filters); an unreadable profile falls back to the setting."""
+    monkeypatch.setenv("CAREERCOACH_DIR", str(iso / "cc"))
+    init = importlib.import_module(plugin.__name__)
+    profile = importlib.import_module(plugin.__name__ + ".record.profile")
+    profile.save_profile({"identity": {"target_roles": "AI Engineer"}})
+    assert init._live_target_roles(FakeRegistry({"target_roles": ""}, plugin_id="careercoach")) == "AI Engineer"
+    setting = FakeRegistry({"target_roles": "Design Engineer"}, plugin_id="careercoach")
+    assert init._live_target_roles(setting) == "Design Engineer"
+    profile._path().write_text("{ torn")
+    assert init._live_target_roles(FakeRegistry({"target_roles": ""}, plugin_id="careercoach")) == ""
