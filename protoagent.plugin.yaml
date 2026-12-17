@@ -65,6 +65,7 @@ config:
   jobs_api_monthly_limit: 200  # requests a month per keyed source (JSearch, OpenWeb Ninja); the watch stops at 80%, every caller at 100%. 0 = no limit
   watch_min_score: 65       # only surface roles whose quick fit score (stack, seniority, title, pay) is >= this
   min_salary: 0             # annual pay floor for the quick fit score (0 = off); a posted range wholly under it caps the score
+  source_controls: ""       # per-source market limits: "himalayas:cap=40:min=80, remoteok:off" (off, cap=N per sweep, min=N score 0-100)
   followup_days: 10         # an applied role with no movement for this many days is flagged to follow up
 secrets: [jobs_api_key]
 settings:
@@ -87,6 +88,7 @@ settings:
   - { key: jobs_api_monthly_limit, label: "Keyed source monthly limit", type: number, group: "Career Coach", description: "How many requests a month your keyed job source's plan allows (JSearch on RapidAPI or OpenWeb Ninja; free plans allow 200). The coach counts every request it sends. At 80% the background watch stops using the source so the rest is kept for your chat searches and daily report; at 100% every search uses the free sources until the month resets. A limit the source reports itself wins over this number. 0 = no limit." }
   - { key: watch_min_score, label: "Watch match threshold", type: number, group: "Career Coach", description: "Only surface postings whose quick fit score is at least this (0-100). The score reads the posting itself: how much of its stack your profile names, the seniority in the title, the title match, and pay against your floor. The coach still runs the full fit evaluation before recommending a role." }
   - { key: min_salary, label: "Minimum salary", type: number, group: "Career Coach", description: "Your annual pay floor, e.g. 120000. A posted range entirely under it scores low; a role that doesn't post pay isn't penalised. 0 = no floor." }
+  - { key: source_controls, label: "Per-source limits", type: string, group: "Career Coach", description: "Optional per-source market search limits: comma-separated source:options, where off skips the source, cap=N limits postings per sweep and min=N sets its minimum fit score (0-100), e.g. 'himalayas:cap=40:min=80, remoteok:off'." }
   - { key: followup_days, label: "Follow-up after (days)", type: number, group: "Career Coach", description: "An applied role with no status change for this many days is flagged on the pipeline board as due a follow-up." }
 
 # Console rail view (ADR 0026) — a "Career Coach" icon opens the dashboard: your

@@ -22,7 +22,7 @@ A keyed source that REFUSES (a rejected key, a spent quota, a cooldown) is done 
 that merely times out costs that one query: JSearch is slow, not broken, and one slow answer must
 not cost the pass the rest.
 
-``role_groups`` is pure; ``market_sweep`` touches the network through ``jobsource`` and ``feeds``.
+``role_groups`` and ``parse_source_controls`` are pure; ``market_sweep`` touches the network through ``jobsource`` and ``feeds``.
 """
 
 from __future__ import annotations
@@ -71,6 +71,54 @@ def role_groups(roles: str) -> list[str]:
         if role:
             seen.setdefault(_group_key(role), role)
     return list(seen.values())
+
+
+def parse_source_controls(text: str) -> dict[str, dict]:
+    """Parse the ``source_controls`` setting: per-source limits for the market search.
+
+    Comma-separated entries, each a source name followed by ``:``-separated options — ``off``
+    (skip the source), ``cap=N`` (at most N postings per sweep, N >= 1) and ``min=N`` (that
+    source's minimum quick fit score, 0-100). ``"himalayas:cap=40:min=80, remoteok:off"`` →
+    ``{"himalayas": {"enabled": True, "cap": 40, "min_score": 80},
+    "remoteok": {"enabled": False, "cap": None, "min_score": None}}``. Blank text → ``{}``.
+    Raises ``ValueError`` with a plain message for an unknown source, a malformed or unknown
+    option, or a source named twice. Pure: reads only the source names ``jobsource`` knows."""
+    from . import jobsource
+
+    known = tuple(jobsource.PROVIDER_LABELS)
+    controls: dict[str, dict] = {}
+    for entry in (e.strip() for e in (text or "").split(",")):
+        if not entry:
+            continue
+        name, *options = [part.strip() for part in entry.split(":")]
+        name = name.lower()
+        if name not in known:
+            raise ValueError(f"unknown market source {name!r} in source_controls — use any of: {', '.join(known)}")
+        if name in controls:
+            raise ValueError(f"source_controls names {name!r} twice — give each source one entry")
+        control = {"enabled": True, "cap": None, "min_score": None}
+        for option in options:
+            low = option.lower()
+            if low == "off":
+                control["enabled"] = False
+                continue
+            field, sep, value = low.partition("=")
+            field, value = field.strip(), value.strip()
+            if not sep or field not in ("cap", "min"):
+                raise ValueError(f"unknown option {option!r} for {name} in source_controls — use off, cap=N or min=N")
+            if not value.isdigit():
+                raise ValueError(f"{name}:{field}= needs a whole number, not {value!r}")
+            number = int(value)
+            if field == "cap":
+                if number < 1:
+                    raise ValueError(f"{name}:cap= must be at least 1 (postings per sweep); got {number}")
+                control["cap"] = number
+            else:
+                if number > 100:
+                    raise ValueError(f"{name}:min= must be between 0 and 100 (a quick fit score); got {number}")
+                control["min_score"] = number
+        controls[name] = control
+    return controls
 
 
 def keyed_queries(cfg: dict) -> int:
