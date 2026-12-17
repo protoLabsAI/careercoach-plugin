@@ -810,7 +810,7 @@ def _register_hunt_tools(registry, cfg, extended: bool):
 # secret, the document/workspace knobs, an unknown key — is refused and never echoed. A set applies to
 # live config and the snapshot captured by scan tools, and persists through the host's plugin-config
 # store (ADR 0019) so it survives a restart. YAML is never hand-edited.
-_SETTINGS_STR_KEYS = ("target_roles", "title_exclude", "locations", "search_country")
+_SETTINGS_STR_KEYS = ("target_roles", "title_exclude", "locations", "search_country", "source_controls")
 _SETTINGS_INT_KEYS = (
     "max_age_days",
     "watch_interval_min",
@@ -829,6 +829,7 @@ _SETTINGS_DEFAULTS = {
     "title_exclude": "intern, internship, new grad",
     "locations": "",
     "search_country": "",
+    "source_controls": "",
     "max_age_days": 30,
     "watch_interval_min": 180,
     "watch_min_score": 65,
@@ -924,6 +925,14 @@ def _coerce_setting(key: str, raw: str):
     ``(None, message)`` with a ready-to-return refusal. Number keys reject non-numeric input and
     out-of-range values; the bool key accepts only the usual truthy/falsey words."""
     text = (raw or "").strip()
+    if key == "source_controls":
+        from .search.sweep import parse_source_controls
+
+        try:
+            parse_source_controls(text)  # validate only; the text is stored as the operator wrote it
+        except ValueError as exc:
+            return None, str(exc)
+        return text, None
     if key in _SETTINGS_STR_KEYS:
         return text, None  # strings pass through (trimmed); "" validly clears a key
     if key in _SETTINGS_BOOL_KEYS:
@@ -993,7 +1002,8 @@ def _register_settings_tool(registry) -> None:
         changeable key and its current value; with a `key`, show just that one. action="set": write `key` to
         `value` and report the old → new change — it takes effect on the next scan (no restart) and is saved
         for later. Changeable keys: target_roles, title_exclude, locations, search_country, max_age_days,
-        watch_enabled, watch_interval_min, watch_min_score, followup_days. The job-source API key and every
+        watch_enabled, watch_interval_min, watch_min_score, followup_days, source_controls (per-source
+        market limits, e.g. "himalayas:cap=40:min=80, remoteok:off"). The job-source API key and every
         other setting are off-limits here — change those in Settings ▸ Career Coach."""
         act = (action or "get").strip().lower()
         k = (key or "").strip()

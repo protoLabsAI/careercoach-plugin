@@ -384,3 +384,97 @@ def test_watch_scans_with_cleared_or_explicit_threshold(plugin, iso, monkeypatch
     asyncio.run(work[0]())
     tick.assert_awaited_once_with(reg, reg.config, expected)
     asyncio.run(stop())
+
+
+# ── source_controls: per-source market search limits (issue #156, slice 2) ───────────────────────
+def _sweep(plugin):
+    return importlib.import_module(plugin.__name__ + ".search.sweep")
+
+
+def test_parse_source_controls_reads_the_documented_format(plugin):
+    parse = _sweep(plugin).parse_source_controls
+    assert parse("himalayas:cap=40:min=80, remoteok:off") == {
+        "himalayas": {"enabled": True, "cap": 40, "min_score": 80},
+        "remoteok": {"enabled": False, "cap": None, "min_score": None},
+    }
+    assert parse("") == {}
+    assert parse("   ") == {}
+    assert parse(None) == {}
+    # names and options are case-insensitive; spaces and a trailing comma are tolerated
+    assert parse(" Jobicy : MIN = 0 ,") == {"jobicy": {"enabled": True, "cap": None, "min_score": 0}}
+    # a bare source name is valid and changes nothing for it
+    assert parse("hn") == {"hn": {"enabled": True, "cap": None, "min_score": None}}
+
+
+def test_parse_source_controls_accepts_every_market_source(plugin):
+    jobsource = importlib.import_module(plugin.__name__ + ".search.jobsource")
+    feeds = importlib.import_module(plugin.__name__ + ".search.feeds")
+    names = set(jobsource.PROVIDER_LABELS) | set(feeds.FEEDS)
+    parsed = _sweep(plugin).parse_source_controls(", ".join(f"{n}:cap=5" for n in sorted(names)))
+    assert set(parsed) == names
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("linkedin:cap=5", "unknown market source"),
+        ("himalayas:cap=0", "at least 1"),
+        ("himalayas:cap=abc", "whole number"),
+        ("himalayas:cap=-3", "whole number"),
+        ("himalayas:min=150", "between 0 and 100"),
+        ("himalayas:max=5", "unknown option"),
+        ("himalayas:sometimes", "unknown option"),
+        ("himalayas:min", "unknown option"),
+        ("himalayas:off, himalayas:cap=5", "twice"),
+    ],
+)
+def test_parse_source_controls_rejects_bad_input(plugin, text, message):
+    with pytest.raises(ValueError, match=message):
+        _sweep(plugin).parse_source_controls(text)
+
+
+def test_set_source_controls_stores_a_valid_value(plugin, iso, monkeypatch):
+    reg, tool = _settings_tool(plugin, {})
+    calls = []
+    monkeypatch.setattr(
+        plugin,
+        "_write_plugin_config",
+        AsyncMock(side_effect=lambda registry, key, value: calls.append((key, value)) or True),
+    )
+    assert invoke(tool, {"action": "get", "key": "source_controls"}) == "source_controls: (blank)"
+    out = invoke(tool, {"action": "set", "key": "source_controls", "value": " himalayas:cap=40:min=80, remoteok:off "})
+    assert out.startswith("Set source_controls: (blank) → himalayas:cap=40:min=80, remoteok:off")
+    assert reg.config["source_controls"] == "himalayas:cap=40:min=80, remoteok:off"
+    assert calls == [("source_controls", "himalayas:cap=40:min=80, remoteok:off")]
+    assert "source_controls: himalayas:cap=40:min=80" in invoke(tool, {"action": "get"})
+    # an empty value validly clears it
+    invoke(tool, {"action": "set", "key": "source_controls", "value": ""})
+    assert reg.config["source_controls"] == ""
+
+
+@pytest.mark.parametrize("value", ["linkedin:off", "himalayas:cap=0", "himalayas:min=150", "himalayas:fast"])
+def test_set_source_controls_rejects_an_invalid_value_and_stores_nothing(plugin, iso, monkeypatch, value):
+    reg, tool = _settings_tool(plugin, {})
+    calls = []
+    monkeypatch.setattr(plugin, "_write_plugin_config", lambda *a: calls.append(a) or True)
+    out = invoke(tool, {"action": "set", "key": "source_controls", "value": value})
+    assert out.startswith("Not changed:")
+    try:
+        _sweep(plugin).parse_source_controls(value)
+    except ValueError as exc:
+        assert str(exc) in out  # the parser's own message reaches the operator
+    assert "source_controls" not in reg.config
+    assert calls == []
+
+
+def test_manifest_declares_source_controls_with_an_empty_default_and_a_settings_field():
+    from pathlib import Path
+
+    import yaml
+
+    manifest = yaml.safe_load((Path(__file__).resolve().parents[1] / "protoagent.plugin.yaml").read_text())
+    assert manifest["config"]["source_controls"] == ""
+    field = next(s for s in manifest["settings"] if s["key"] == "source_controls")
+    assert field["type"] == "string"
+    assert field["group"] == "Career Coach"
+    assert "cap=" in field["description"] and "min=" in field["description"]
