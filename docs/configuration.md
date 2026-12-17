@@ -38,9 +38,30 @@ Every setting lives under **Settings → Career Coach**, and in YAML under `care
 | Keyed searches per watch pass | `watch_market_queries` | `3` | How many target roles the watch asks a keyed source (JSearch) about each pass, 1 to 10. Each pass continues where the last stopped. Free sources are asked about every role every pass |
 | Keyed source monthly limit | `jobs_api_monthly_limit` | `200` | Requests a month your keyed job source's plan allows (JSearch on RapidAPI or OpenWeb Ninja). Every request the coach sends is counted. At 80% the background watch stops using the source, so the rest is kept for chat searches and the daily report; at 100% every search uses the free sources until the month resets (the 1st, UTC, or the source's own reset when it reports one). A limit the source reports wins. `0` = no limit. |
 | Watch match threshold | `watch_min_score` | `65` | Only surface postings whose quick fit score is at least this, from 0 to 100. The score reads the posting: how much of its stack your profile names, the seniority in the title, the title match, and pay against your floor. The coach still runs the full evaluation |
-| Per-source limits | `source_controls` | blank | Per-source market search limits: comma-separated `source:options`, where `off` skips the source, `cap=N` limits its postings per sweep and `min=N` sets its own minimum fit score (0 to 100). E.g. `himalayas:cap=40:min=80, remoteok:off`. The value is checked when set; the watch sweep starts honouring it in a follow-up change |
+| Per-source limits | `source_controls` | blank | Per-source market search limits: comma-separated `source:options`, where `off` skips the source, `cap=N` limits its postings per sweep and `min=N` sets its own minimum fit score (0 to 100). E.g. `himalayas:cap=40:min=80, remoteok:off`. The value is checked when set. See [Per-source limits](#per-source-limits) |
 | Minimum salary | `min_salary` | `0` | Your annual pay floor, e.g. `120000`. A posted range entirely under it scores 40 at most; a role that doesn't post pay isn't penalised. `0` turns the pay part off |
 | Follow-up after (days) | `followup_days` | `10` | An applied role with no change for this many days is flagged on the board as due a follow-up |
+
+### Per-source limits
+
+When one market source floods your inbox with off-target roles, limit that source instead of
+turning market search off. `source_controls` is a comma-separated list of entries. Each entry is a
+source name followed by `:`-separated options:
+
+```
+himalayas:cap=40:min=80, remoteok:off
+```
+
+| Option | What the background watch does |
+|---|---|
+| `off` | Doesn't search the source at all. It is also never used as the stand-in board when your keyed source fails or has no key. |
+| `cap=N` | Adds at most N of the source's postings to the inbox each pass (N is 1 or more). The cap counts postings that passed your title, location and age filters and the score bar, best first. The rest aren't dropped: they're considered again on the next pass. |
+| `min=N` | The source's postings must reach a quick fit score of N (0 to 100). This replaces the watch match threshold for that source only. |
+
+Source names are the ones `jobs_provider` takes (`himalayas`, `jobicy`, `remoteok`, `jsearch`, and
+so on). Sources you don't name run as before: no cap, and the watch match threshold. A blank value
+changes nothing. The value is checked when you set it; if a stored value can't be read, the watch
+logs it and runs every source as if the setting were blank.
 
 ## Advanced
 

@@ -268,14 +268,28 @@ async def _keyless(source: str, queries: list[str], cfg: dict, max_age_days: flo
     return jobs, answered
 
 
+def enabled(source: str, controls: dict | None) -> bool:
+    """Whether ``source`` may be swept under ``controls`` (``parse_source_controls``' result).
+    A source the controls don't name is on."""
+    return bool(((controls or {}).get(source) or {}).get("enabled", True))
+
+
 async def market_sweep(
-    cfg: dict, roles: str, sources: list[str], api_key: str, max_age_days: float, health: dict | None = None
+    cfg: dict,
+    roles: str,
+    sources: list[str],
+    api_key: str,
+    max_age_days: float,
+    health: dict | None = None,
+    controls: dict | None = None,
 ) -> tuple[list, bool]:
     """Every configured market source, for every target role. Returns ``(jobs, answered)``:
     the raw postings (each stamped with the ``source`` that listed it; the caller filters and
     dedupes) and whether any source answered at all. When only keyed sources are configured and
     one doesn't answer, Himalayas is swept in its place. ``health``, when given, is filled with one
-    report per source: ``{"ok": bool, "jobs": int, "note": why-not}``. Never raises."""
+    report per source: ``{"ok": bool, "jobs": int, "note": why-not}``. ``controls`` is the parsed
+    ``source_controls`` setting: a source it switches off is neither swept, reported, nor used as
+    the stand-in (its cap and minimum score are the caller's to apply). Never raises."""
     from . import feeds, jobsource
 
     queries = role_groups(roles)
@@ -283,7 +297,7 @@ async def market_sweep(
     answered = False
     if not queries:
         return jobs, answered
-    sources = list(sources)
+    sources = [s for s in sources if enabled(s, controls)]
     keyless_configured = any(s in jobsource.KEYLESS for s in sources)
     stand_in = False
     for source in sources:
@@ -299,7 +313,7 @@ async def market_sweep(
                     got, ok, refused = await _keyed(source, queries, cfg, api_key, max_age_days, note)
                 else:  # no key is the normal keyless setup, not a failure: skip it without a word
                     got, ok, refused, skipped = [], False, True, True
-                if (refused or not ok) and not keyless_configured and not stand_in:
+                if (refused or not ok) and not keyless_configured and not stand_in and enabled("himalayas", controls):
                     stand_in = True
                     sources.append("himalayas")  # a keyed outage must not cost the pass the market
             else:

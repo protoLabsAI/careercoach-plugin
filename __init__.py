@@ -3640,8 +3640,18 @@ async def _watch_tick(registry, cfg, min_score: int) -> list[dict]:
     except ValueError as e:
         log.info("[careercoach] watch market selection failed: %s", e)
         sources = []  # invalid market settings must not discard the watched boards' results
+    # Per-source limits (source_controls): a source switched off isn't swept, a capped one sends
+    # at most N postings to the inbox a pass, and one with its own minimum score is judged by it.
+    # A stored value that no longer parses must not stop the watch: it runs as if blank.
+    try:
+        controls = sweep.parse_source_controls(str(cfg.get("source_controls") or ""))
+    except ValueError as e:
+        log.warning("[careercoach] watch: source_controls ignored, every source runs unlimited (%s)", e)
+        controls = {}
     health: dict = {}
-    swept, market_answered = await sweep.market_sweep(cfg, roles, sources, api_key, f["max_age_days"], health)
+    swept, market_answered = await sweep.market_sweep(
+        cfg, roles, sources, api_key, f["max_age_days"], health, controls=controls
+    )
     answered = answered or market_answered
     for j in swept:
         if boards.passes(
@@ -3667,13 +3677,33 @@ async def _watch_tick(registry, cfg, min_score: int) -> list[dict]:
         # settle at once the ones a full posting already puts under the bar, and spend the pass's
         # fifteen company lookups on the strongest of the rest. Ties go to the newest.
         fitscore.rate_all(found, roles, fitscore.min_salary(cfg))
-        settled = [
-            j for j in found if j["score"] < min_score and len(j.get("description") or "") >= fitscore.THIN_CHARS
-        ]
+        market_ids = {j["id"] for j in market}
+
+        def control(j: dict) -> dict:
+            # only a market posting answers to its source's limits; a watched company's board doesn't
+            return (controls.get(j.get("source")) or {}) if j["id"] in market_ids else {}
+
+        def bar(j: dict) -> int:
+            own = control(j).get("min_score")
+            return min_score if own is None else own
+
+        settled = [j for j in found if j["score"] < bar(j) and len(j.get("description") or "") >= fitscore.THIN_CHARS]
         settled_ids = {j["id"] for j in settled}
         found = [j for j in found if j["id"] not in settled_ids]
         found.sort(key=lambda j: j.get("posted") or "", reverse=True)
         found.sort(key=lambda j: j["score"], reverse=True)
+        # A capped source keeps its best N of what passed the filters; the rest are not recorded,
+        # so they come back next pass instead of being lost.
+        kept: dict[str, int] = {}
+        capped: list[dict] = []
+        for j in found:
+            cap = control(j).get("cap")
+            if cap is not None:
+                if kept.get(j["source"], 0) >= cap:
+                    continue
+                kept[j["source"]] = kept.get(j["source"], 0) + 1
+            capped.append(j)
+        found = capped
         batch = found[:15]  # a first scan of a big watchlist must not flood the pipeline
         # The watch never writes the TRACKER — that's the operator's record of roles they chose.
         # New matches wait in the watch inbox; the digest shows them, and the coach tracks the
@@ -3690,7 +3720,7 @@ async def _watch_tick(registry, cfg, min_score: int) -> list[dict]:
         matches = [
             j
             for j in batch
-            if j["score"] >= min_score
+            if j["score"] >= bar(j)
             and (j.get("ats_lookup") != "found" or boards.location_matches(j, f["locations"]))
             # a lead from a blocked job site is shown only once the company's own posting is found
             and (not j.get("via_blocked") or j.get("ats_lookup") == "found")
