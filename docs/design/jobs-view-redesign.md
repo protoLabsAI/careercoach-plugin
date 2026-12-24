@@ -1,6 +1,6 @@
 # Career Coach "Jobs" view: redesign spec
 
-Status: **approved by the owner, 2026-10-31**. Owner: designSystem. Date: 2026-10-31. Rev 2: corrected against the owner's real data.
+Status: **approved by the owner, 2026-10-31**. Owner: design. Date: 2026-10-31. Rev 2: corrected against the owner's real data.
 Interactive preview: see §12.
 Replaces the single scroll in `careercoach-plugin` (the view shipped in #47; source: `_DASHBOARD_HTML` in `__init__.py`).
 Volumes it is designed for: **49 inbox · ~2 saved/preparing · 15 applied · 1 interviewing · 0 offer · 86 closed (83 rejected, 3 passed).** Today the page is 18,205px tall and the pipeline starts 4,453px down.
@@ -200,8 +200,8 @@ The view sorts each `ok: false` entry by its `note`. The first rule that matches
 | Kind | `note` matches | How it reads | Where it shows |
 |---|---|---|---|
 | **Resting** | `resumes tomorrow` or `share of the plan` | normal, nothing to do | Inbox status line |
-| **Needs a subscription** | `subscribed` or `subscription` | Josh can fix it (on RapidAPI) | Today band |
-| **Needs its key** | `key`, `401`, `403`, `unauthori`, `forbidden` | Josh can fix it (in Settings → Career Coach) | Today band |
+| **Needs a subscription** | `subscribed` or `subscription` | The user can fix it (on RapidAPI) | Today band |
+| **Needs its key** | `key`, `401`, `403`, `unauthori`, `forbidden` | The user can fix it (in Settings → Career Coach) | Today band |
 | **Asked again next pass** | anything else (`timed out`, `didn't answer`, any other text) | normal, the watch retries | Inbox status line |
 
 The "Needs a subscription" rule runs before "Needs its key" because the RapidAPI subscription note also contains the word "key".
@@ -213,7 +213,7 @@ Use the short label: Himalayas, Hacker News, Jobicy, We Work Remotely, Remote OK
 ### 13.4 Where it goes
 
 1. **Inbox status line.** One muted line (`muted sm`, `--pl-color-fg-muted`) directly under the Inbox toolbar, above the first group. It sits on its own line at every width, so it never competes with Sort or the shortcut hint. It shows only when at least one source is Resting or Asked again next pass. On the Inbox empty state ("All caught up") the same line sits under the existing description.
-2. **Today band row.** Needs its key and Needs a subscription each add one row to the Today band (§2), after the other rows. The band shows on every tab, so Josh sees it from Pipeline. A source in the Today band is left out of the Inbox status line, so nothing is said twice.
+2. **Today band row.** Needs its key and Needs a subscription each add one row to the Today band (§2), after the other rows. The band shows on every tab, so the user sees it from Pipeline. A source in the Today band is left out of the Inbox status line, so nothing is said twice.
 
 No icon colour, no warning or error tone, no badge, no banner. The Today row uses the same neutral `●` marker as the Interviewing row, with `aria-hidden="true"`.
 
@@ -255,7 +255,7 @@ The line and the Today row never show a raw `note`. They always use the fixed co
 
 `docs/design/jobs-source-status-preview.fragment.html` (an HTML fragment for `/_ds/plugin-kit.css`, invented data). Controls: Case (all six from §13.5), Inbox (with roles / cleared), Width (wide / 720px / 420px), Theme.
 
-### 13.9 Open decision for Josh
+### 13.9 Open decision for the maintainer
 
 The view finds the kind by matching words in `note`, because that is all PR #141 sends. That works for the notes we know. If the server later adds `"kind": "resting" | "key" | "subscription" | "retry"` to each entry, the view uses it and stops matching words. That change is small and optional; this spec works without it.
 
@@ -263,7 +263,7 @@ Approved by the owner on 2026-11-18. §13.9 is settled: the server sends `kind` 
 
 ## 14. Dismiss reasons
 
-When Josh dismisses a role, the toast that already carries Undo also offers a short row of reasons. One tap or one number key adds a reason. If he ignores it, the dismissal goes through exactly as it does today and is logged with no reason. Nothing new stays on the page: the reasons live only in the toast, for the toast's 6 seconds.
+When the user dismisses a role, the toast that already carries Undo also offers a short row of reasons. One tap or one number key adds a reason. If they ignore it, the dismissal goes through exactly as it does today and is logged with no reason. Nothing new stays on the page: the reasons live only in the toast, for the toast's 6 seconds.
 
 The log is for periodic sweeps ("what am I dismissing, and why?") that tune the watch and its sources. The view only writes reasons. It never shows them back, counts them or asks about them.
 
@@ -272,7 +272,7 @@ The log is for periodic sweeps ("what am I dismissing, and why?") that tune the 
 1. **Never slower than today.** D, D, D at full speed still works. A reason is never asked for, never required and never blocks the next dismissal.
 2. **One move.** Choosing a reason is one tap or one key. No menu to open first.
 3. **Stable keys.** Each reason keeps its number forever. The order never changes based on use, so the keys become muscle memory.
-4. **No nagging.** Skipping a reason shows nothing, says nothing, and is never counted against him.
+4. **No nagging.** Skipping a reason shows nothing, says nothing, and is never counted against them.
 
 ### 14.2 The reasons
 
@@ -387,9 +387,9 @@ The view retries a failed `dismiss-reason` once, silently, then shows the "didn'
 - Asking for reasons on the 362 past dismissals.
 - A reason for Keep, or for closing a role from the Pipeline (§3 already asks Rejected or Passed there).
 
-### 14.11 Decisions for Josh
+### 14.11 Decisions for the maintainer
 
 1. **Nine reasons, recruiter folded into "Old or reposted".** If you want agency listings tracked on their own, the fix is to drop `duplicate` or `company` instead, so it still fits on 1–9. More than nine would need a second key press for some reasons, which I'd avoid.
-2. **Chosen reasons don't restart the 6-second window.** They only stretch it to 2 seconds when the choice is late. The alternative (a fresh 6 seconds after any choice) gives longer Undo, but slows the D-D-D rhythm when he tags as he goes.
+2. **Chosen reasons don't restart the 6-second window.** They only stretch it to 2 seconds when the choice is late. The alternative (a fresh 6 seconds after any choice) gives longer Undo, but slows the D-D-D rhythm when they tag as they go.
 
 Approved by the owner on 2026-11-18, with both §14.11 decisions as proposed. As built (v0.17.12): the toast closes when its dismissal is written, so a reason is never chosen after the write and §14.7 rule 3 does not arise in the view; the server route for it exists. The server also accepts `recruiter` as a reason from chat.

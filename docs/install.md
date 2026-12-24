@@ -20,6 +20,10 @@ In the protoAgent desktop app (v0.231.0 or later), create a new agent and pick *
 the plugin and the coach persona together. Paste your résumé or a LinkedIn PDF and it builds your profile,
 then runs a first scan from keyless job sources.
 
+That path installs the plugin version pinned by the
+[Career Coach archetype bundle](https://github.com/protoLabsAI/careercoach-archetype), which can be older than
+the latest release. To get the latest, use the steps in the next section.
+
 ## On an agent you already have
 
 1. **Install it.** In a running protoAgent: **Console → Plugins → Discover → Career Coach → Install**. Or from
