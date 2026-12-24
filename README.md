@@ -23,8 +23,10 @@ what gets sent and where.
 
 - **A board for your search.** Every role you're tracking moves through Saved, Preparing, Applied,
   Interviewing and Offer. Drag a card, or tell the coach what happened and it updates the board for you.
-- **New roles each morning.** It watches the job boards of companies you pick, sweeps the wider market,
-  and puts fresh matches in an inbox you keep or dismiss. It warns you about likely ghost jobs.
+- **New roles as they appear.** With the background watch on, it checks the job boards of companies you
+  pick and the wider market, and puts fresh matches in an inbox you keep or dismiss. It warns you about
+  likely ghost jobs. The watch is off by default: turn on **Background job-watch** in the settings. It then
+  runs every 180 minutes unless you change the interval.
 - **An apply kit in about a minute.** A tailored résumé PDF, a cover letter when the posting asks for one,
   and drafted answers to the form's questions. You review it, paste it in and submit it yourself.
 - **Practice before the real call.** Mock interviews with straight feedback. It catches the slip you'd
@@ -55,7 +57,9 @@ browser itself checks what a click will hit, so a submit can't slip past by its 
 ## Quick start
 
 **Fastest:** in the protoAgent desktop app (v0.231.0 or later), create a new agent and pick
-**Career Coach**. It installs the plugin and the coach persona for you.
+**Career Coach**. It installs the plugin and the coach persona for you. That path installs the plugin version pinned by the
+[Career Coach archetype bundle](https://github.com/protoLabsAI/careercoach-archetype), which can be older than
+the latest release. To get the latest, use the steps below.
 
 **On an agent you already have:**
 
